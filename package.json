@@ -1,0 +1,24 @@
+{
+  "name": "juliet-clone",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Juliet-style agentic AI platform clone — LangGraph agent + NestJS SSE bridge + Postgres checkpointer + demo UI. Tiny PoC, full stack fit.",
+  "license": "MIT",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:api": "pnpm --filter @juliet/api dev",
+    "dev:agent": "pnpm --filter @juliet/agent dev",
+    "dev:web": "pnpm --filter @juliet/web dev",
+    "bootstrap": "bash scripts/bootstrap.sh",
+    "test": "bash scripts/smoke-test.sh"
+  },
+  "engines": {
+    "node": ">=20",
+    "python": ">=3.11",
+    "pnpm": ">=9"
+  },
+  "packageManager": "pnpm@9.0.0"
+}

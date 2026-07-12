@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Juliet Demo — agentic AI plan/exec/self-correct</title>
+  <style>
+    :root {
+      --bg: #fafafa;
+      --ink: #0f172a;
+      --soft-ink: #475569;
+      --accent: #1B9AAA;
+      --accent-soft: #d8eef0;
+      --warn: #c2410c;
+      --border: #e2e8f0;
+      --mono: 'SFMono-Regular', ui-monospace, 'Cascadia Mono', Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+    }
+    .container { max-width: 920px; margin: 0 auto; padding: 24px 20px 100px; }
+    h1 { margin: 0 0 4px; font-size: 28px; letter-spacing: -0.5px; }
+    .sub { color: var(--soft-ink); font-size: 14px; margin-bottom: 24px; }
+    .card {
+      background: white;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    .row { display: flex; gap: 8px; }
+    input, textarea, button {
+      font: inherit;
+    }
+    textarea {
+      flex: 1;
+      min-height: 56px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: white;
+      resize: vertical;
+    }
+    button {
+      background: var(--accent);
+      color: white;
+      border: 0;
+      padding: 0 18px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:disabled { background: var(--soft-ink); cursor: default; }
+    .trace { font-family: var(--mono); font-size: 13px; }
+    .event {
+      display: grid;
+      grid-template-columns: 110px 80px 1fr;
+      gap: 8px;
+      padding: 6px 0;
+      border-bottom: 1px dashed var(--border);
+    }
+    .event:last-child { border-bottom: 0; }
+    .ts { color: var(--soft-ink); font-size: 12px; }
+    .kind {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+      text-transform: uppercase;
+    }
+    .kind.plan { background: #dbeafe; color: #1e40af; }
+    .kind.tool_result { background: #fef3c7; color: #92400e; }
+    .kind.final { background: var(--accent-soft); color: var(--accent); }
+    .kind.error { background: #fee2e2; color: var(--warn); }
+    .kind.thinking { background: #f1f5f9; color: var(--soft-ink); }
+    .answer {
+      margin-top: 12px;
+      padding: 14px 16px;
+      background: linear-gradient(135deg, var(--accent-soft), #f0f9fa);
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+      white-space: pre-wrap;
+    }
+    .answer-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: var(--accent);
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+    .meta { font-size: 12px; color: var(--soft-ink); margin-bottom: 8px; }
+    .meta strong { color: var(--ink); }
+    .preset-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+    .preset {
+      padding: 4px 10px;
+      background: white;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .preset:hover { border-color: var(--accent); color: var(--accent); }
+    .sse-status {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #f1f5f9;
+      color: var(--soft-ink);
+      margin-left: 8px;
+    }
+    .sse-status.connecting { background: #fef3c7; color: #92400e; }
+    .sse-status.streaming { background: var(--accent-soft); color: var(--accent); }
+    .sse-status.done { background: #e0e7ff; color: #3730a3; }
+    .sse-status.error { background: #fee2e2; color: var(--warn); }
+    code { font-family: var(--mono); background: #f1f5f9; padding: 2px 4px; border-radius: 4px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Juliet <span class="sse-status" id="conn">idle</span></h1>
+    <p class="sub">
+      Real LangGraph 1.x agent → Plan · Tool dispatch · Self-correct · Answer — streamed over SSE through NestJS.
+      Try the presets or write your own goal.
+    </p>
+
+    <div class="card">
+      <div class="meta"><strong>Quota:</strong> <span id="quota">30 runs/hour (demo)</span> · <strong>Thread:</strong> <span id="thread">new</span></div>
+      <div class="preset-row" id="presets"></div>
+      <div class="row">
+        <textarea id="goal" placeholder="Plan, code, and ship a landing page for my AI marketing agency. Audience: SMB founders. Tone: confident, jargon-aware."></textarea>
+        <button id="run">Run</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="meta"><strong>Live trace</strong> — events streamed from the LangGraph agent</div>
+      <div class="trace" id="trace"></div>
+    </div>
+  </div>
+
+  <script>
+    const $goal = document.getElementById('goal');
+    const $run = document.getElementById('run');
+    const $trace = document.getElementById('trace');
+    const $conn = document.getElementById('conn');
+    const $thread = document.getElementById('thread');
+    const $presets = document.getElementById('presets');
+
+    const PRESETS = [
+      "Summarize LangGraph Postgres checkpointers in 2 bullets.",
+      "Plan, code, and ship a landing page for my AI marketing agency. Audience: SMB founders. Tone: confident, jargon-aware.",
+      "Audit my site https://example.com for conversion issues, then write a fix-it list.",
+      "Design a 3-touch email sequence to re-engage dormant users.",
+      "Write a growth experiment using the AEO (answer-engine-optimization) format for the query 'best AI marketing platform for SMBs'.",
+    ];
+
+    let threadId = null;
+    let events = [];
+
+    function setConn(label, cls) {
+      $conn.textContent = label;
+      $conn.className = 'sse-status ' + cls;
+    }
+
+    PRESETS.forEach((p) => {
+      const el = document.createElement('div');
+      el.className = 'preset';
+      el.textContent = p.slice(0, 36) + (p.length > 36 ? '…' : '');
+      el.title = p;
+      el.onclick = () => { $goal.value = p; };
+      $presets.appendChild(el);
+    });
+
+    function addEvent(kind, ts, body) {
+      events.push({ kind, ts, body });
+      const el = document.createElement('div');
+      el.className = 'event';
+      el.innerHTML = `
+        <div class="ts">${new Date(ts * 1000).toLocaleTimeString()}</div>
+        <div><span class="kind ${kind}">${kind.replace('_', ' ')}</span></div>
+        <div>${escape(body)}</div>
+      `;
+      $trace.appendChild(el);
+      $trace.scrollTop = $trace.scrollHeight;
+    }
+
+    function addAnswer(text) {
+      const el = document.createElement('div');
+      el.className = 'answer';
+      el.innerHTML = `<div class="answer-label">Final answer</div>${escape(text)}`;
+      $trace.appendChild(el);
+      $trace.scrollTop = $trace.scrollHeight;
+    }
+
+    function escape(s) {
+      const d = document.createElement('div');
+      d.textContent = s ?? '';
+      return d.innerHTML;
+    }
+
+    async function run() {
+      const goal = $goal.value.trim();
+      if (!goal) return;
+      $run.disabled = true;
+      $trace.innerHTML = '';
+      events = [];
+      setConn('connecting…', 'connecting');
+
+      try {
+        const res = await fetch('/api/agent/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ goal, thread_id: threadId }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        threadId = res.headers.get('X-Thread-Id') || threadId || ('thread-' + Math.random().toString(16).slice(2, 10));
+        $thread.textContent = threadId;
+        setConn('streaming', 'streaming');
+
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf('\n\n')) >= 0) {
+            const raw = buf.slice(0, idx).trim();
+            buf = buf.slice(idx + 2);
+            handleSSE(raw);
+          }
+        }
+        setConn('done', 'done');
+      } catch (e) {
+        setConn('error: ' + e.message, 'error');
+      } finally {
+        $run.disabled = false;
+      }
+    }
+
+    function handleSSE(raw) {
+      const data = raw.replace(/^data:\s*/, '').trim();
+      if (!data) return;
+      let parsed;
+      try { parsed = JSON.parse(data); } catch { return; }
+      const ts = parsed?.data?.ts ?? (Date.now() / 1000);
+      const kind = parsed.event;
+      const body = parsed?.data?.answer ?? parsed?.data?.content ?? parsed?.data?.phase ?? JSON.stringify(parsed.data);
+      addEvent(kind, ts, body);
+      if (kind === 'final') addAnswer(parsed.data.answer);
+    }
+
+    $run.onclick = run;
+  </script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+# docker-compose.yml — Juliet clone demo stack.
+#
+# Services:
+#   postgres  — Postgres 16 (LangGraph checkpointer + conversation metadata)
+#   redis     — Redis 7 (per-session quota)
+#   api       — NestJS 11 SSE bridge  (:3000)
+#   agent     — Python LangGraph 1.x agent + FastAPI (:8000)
+#   web       — Demo UI served by python http.server (:8080)
+#
+# All services share the `juliet-net` bridge network.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: juliet
+      POSTGRES_PASSWORD: juliet
+      POSTGRES_DB: juliet
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U juliet"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks: [juliet-net]
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [juliet-net]
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    environment:
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_USER: juliet
+      PG_PASSWORD: juliet
+      PG_DB: juliet
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      AGENT_URL: http://agent:8000
+      PORT: 3000
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      agent: { condition: service_started }
+    ports: ["3000:3000"]
+    networks: [juliet-net]
+
+  agent:
+    build:
+      context: ./apps/agent
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: "postgresql://juliet:juliet@postgres:5432/juliet"
+      JULIET_SANDBOX: /sandbox
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - sandbox:/sandbox
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports: ["8000:8000"]
+    networks: [juliet-net]
+
+  web:
+    image: python:3.11-alpine
+    working_dir: /app
+    command: ["python", "-m", "http.server", "8080", "--directory", "/app/public"]
+    volumes:
+      - ./apps/web/public:/app/public:ro
+    ports: ["8080:8080"]
+    depends_on:
+      - api
+    networks: [juliet-net]
+
+volumes:
+  pg-data: {}
+  sandbox: {}
+
+networks:
+  juliet-net:
+    driver: bridge
